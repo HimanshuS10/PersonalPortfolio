@@ -1,10 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
+import avatarUrl from './assets/avatar.png';
+import walkUrl from './assets/avatar-walk.png';
+import walk2Url from './assets/avatar-walk-2.png';
 
-// palette (matches App.jsx black/grey/white theme)
+// player sprites (native pixels), drawn 1:1 with smoothing off.
+// front view when standing still; two-frame side-view walk (faces right):
+// stride, then passing step.
+const loadImg = src => (typeof Image !== 'undefined' ? Object.assign(new Image(), { src }) : null);
+const SPRITES = {
+  idle: { img: loadImg(avatarUrl), w: 34, h: 72 },
+  walk: [
+    { img: loadImg(walkUrl), w: 36, h: 72 },
+    { img: loadImg(walk2Url), w: 36, h: 72 },
+  ],
+};
+const WALK_TICKS = 8; // game frames per walk frame
+
+// palette (matches App.jsx light "daytime" theme). bg = outline ink.
 const P = {
-  bg: '#0B0B0B', panel: '#161616', panel2: '#1E1E1E', line: '#2A2A2A',
-  border: '#3A3A3A', borderHi: '#555555', ink: '#F4F4F4', white: '#FFFFFF',
-  sub: '#A0A0A0', dim: '#6E6E6E', faint: '#3C3C3C',
+  bg: '#2B2540', panel: '#FFFFFF', panel2: '#FFF0D4', line: '#EADBC0',
+  border: '#2B2540', borderHi: '#9C8FC4', ink: '#2B2540', white: '#FFFFFF',
+  sub: '#55506A', dim: '#8A839C', faint: '#C9C1DA',
+  hi: '#1F1B2E', orange: '#FFA93B', yellow: '#FFD54A', yellowDeep: '#F2B92E',
+  grass: '#7ACB6A', grassHi: '#8ED67D', grassDeep: '#3F9A4C',
+  dirt: '#8A5532', dirtHi: '#94603C', dirtDark: '#5E3A22',
+  brick: '#E58A52', brickDeep: '#B9612F', lava: '#FF6B4A', lavaDeep: '#D9412A',
 };
 
 const DISPLAY = "'Pixelify Sans', system-ui, sans-serif";
@@ -13,7 +33,7 @@ const MONO = "'Space Mono', 'Courier New', monospace";
 const GRAV = 0.8;
 const MOVE = 3.6;
 const JUMP = -14;
-const H = 300; // logical canvas height (css px)
+const H = 360; // logical canvas height (css px) — tall enough for the avatar on the top ledge
 const SAFE_X = 70; // start pad — the only safe ground when the floor is lava
 
 // course settings per level. rise = [first, last] ledge height above ground,
@@ -53,8 +73,9 @@ export default function PixelGame() {
     let raf;
     let t = 0; // frame counter (for bobbing)
 
-    const start = { x: 40, y: H - 46 - 26 };
-    const player = { x: start.x, y: start.y, w: 22, h: 26, vx: 0, vy: 0, onGround: false, face: 1, squash: 0, on: null };
+    // hitbox is the body; the sprite's hair pokes a little above it
+    const start = { x: 40, y: H - 46 - 62 };
+    const player = { x: start.x, y: start.y, w: 22, h: 62, vx: 0, vy: 0, onGround: false, face: 1, squash: 0, on: null };
 
     let ledges = [];      // one-way platforms
     let pickups = [];     // collectible stars
@@ -205,7 +226,8 @@ export default function PixelGame() {
       // collect pickups
       for (const pk of pickups) {
         if (pk.taken) continue;
-        if (Math.abs((player.x + player.w / 2) - pk.x) < 18 && Math.abs((player.y + player.h / 2) - pk.y) < 20) {
+        if (pk.x > player.x - 12 && pk.x < player.x + player.w + 12 &&
+            pk.y > player.y - 18 && pk.y < player.y + player.h + 8) {
           pk.taken = true;
           setCoins(c => c + 1);
           for (let i = 0; i < 6; i++) particles.push({ x: pk.x, y: pk.y, vx: (Math.random() - 0.5) * 4, vy: -Math.random() * 4 - 1, life: 26, kind: 'star' });
@@ -226,41 +248,47 @@ export default function PixelGame() {
     function drawGround(gy) {
       const s = 46, cols = Math.ceil(W / s);
       for (let i = 0; i < cols; i++) {
-        ctx.fillStyle = i % 2 === 0 ? P.panel2 : P.panel;
-        ctx.fillRect(i * s, gy, s, s);
-        ctx.strokeStyle = P.bg; ctx.lineWidth = 1; ctx.strokeRect(i * s + 0.5, gy, s, s);
+        ctx.fillStyle = i % 2 === 0 ? P.dirtHi : P.dirt;
+        ctx.fillRect(i * s, gy, s, H - gy);
+        // dirt specks
+        ctx.fillStyle = P.dirtDark;
+        ctx.fillRect(i * s + 9, gy + 24, 4, 4);
+        ctx.fillRect(i * s + 30, gy + 34, 4, 4);
+        ctx.fillStyle = i % 2 === 0 ? P.grassHi : P.grass;
+        ctx.fillRect(i * s, gy, s, 12);
       }
-      ctx.fillStyle = P.borderHi; ctx.fillRect(0, gy, W, 3);
+      ctx.fillStyle = P.grassDeep; ctx.fillRect(0, gy + 12, W, 3);
+      ctx.fillStyle = P.bg; ctx.fillRect(0, gy, W, 3);
 
       // lava: diagonal hazard stripes past the start pad
       if (LEVELS[levelRef.current].lava) {
         ctx.save();
         ctx.beginPath(); ctx.rect(SAFE_X, gy, W - SAFE_X, H - gy); ctx.clip();
-        ctx.fillStyle = P.bg; ctx.fillRect(SAFE_X, gy, W - SAFE_X, H - gy);
-        ctx.strokeStyle = P.border; ctx.lineWidth = 6;
+        ctx.fillStyle = P.lavaDeep; ctx.fillRect(SAFE_X, gy, W - SAFE_X, H - gy);
+        ctx.strokeStyle = P.lava; ctx.lineWidth = 6;
         ctx.beginPath();
         const shift = (t * 0.6) % 24;
         for (let x = SAFE_X - 60 + shift; x < W + 60; x += 24) { ctx.moveTo(x, gy); ctx.lineTo(x - 46, H); }
         ctx.stroke();
         ctx.restore();
-        ctx.fillStyle = P.dim; ctx.fillRect(SAFE_X, gy, W - SAFE_X, 3);
+        ctx.fillStyle = P.yellow; ctx.fillRect(SAFE_X, gy, W - SAFE_X, 3);
       }
     }
 
     function drawLedge(l) {
-      ctx.fillStyle = l.goalPlat ? P.panel : P.panel2;
+      ctx.fillStyle = l.goalPlat ? P.yellow : P.brick;
       ctx.fillRect(l.x, l.y, l.w, l.h);
-      ctx.strokeStyle = l.goalPlat ? P.borderHi : P.border;
+      ctx.strokeStyle = P.border;
       ctx.lineWidth = 2; ctx.strokeRect(l.x + 1, l.y + 1, l.w - 2, l.h - 2);
       // brick seams
-      ctx.strokeStyle = P.line; ctx.lineWidth = 1;
+      ctx.strokeStyle = l.goalPlat ? P.yellowDeep : P.brickDeep; ctx.lineWidth = 1;
       ctx.beginPath();
       for (let x = l.x + 17; x < l.x + l.w; x += 17) { ctx.moveTo(x, l.y); ctx.lineTo(x, l.y + l.h); }
       ctx.moveTo(l.x, l.y + l.h / 2); ctx.lineTo(l.x + l.w, l.y + l.h / 2);
       ctx.stroke();
       // top highlight
-      ctx.fillStyle = l.goalPlat ? P.borderHi : P.line;
-      ctx.fillRect(l.x, l.y, l.w, 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.fillRect(l.x + 2, l.y + 2, l.w - 4, 2);
     }
 
     function starPath(cx, cy, spikes, outer, inner) {
@@ -280,11 +308,11 @@ export default function PixelGame() {
       const cx = goal.cx, cy = goal.cy + bob;
       // glow
       ctx.globalAlpha = 0.18 + Math.abs(Math.sin(t * 0.08)) * 0.12;
-      ctx.fillStyle = P.white;
+      ctx.fillStyle = P.yellow;
       starPath(cx, cy, 5, 26, 11); ctx.fill();
       ctx.globalAlpha = 1;
       // star
-      ctx.fillStyle = P.white;
+      ctx.fillStyle = P.yellow;
       starPath(cx, cy, 5, 16, 7); ctx.fill();
       ctx.strokeStyle = P.bg; ctx.lineWidth = 1.5;
       starPath(cx, cy, 5, 16, 7); ctx.stroke();
@@ -298,7 +326,7 @@ export default function PixelGame() {
       for (const pk of pickups) {
         if (pk.taken) continue;
         const bob = Math.sin(t * 0.1 + pk.x) * 3;
-        ctx.fillStyle = P.sub;
+        ctx.fillStyle = P.yellow;
         starPath(pk.x, pk.y + bob, 5, 8, 3.4); ctx.fill();
         ctx.strokeStyle = P.bg; ctx.lineWidth = 1;
         starPath(pk.x, pk.y + bob, 5, 8, 3.4); ctx.stroke();
@@ -307,25 +335,28 @@ export default function PixelGame() {
 
     function drawPlayer() {
       const sq = player.squash * 0.6;
-      const w = player.w + sq, h = player.h - sq;
-      const x = player.x - sq / 2, y = player.y + (player.h - h);
-      ctx.fillStyle = P.white; ctx.fillRect(x, y, w, h);
-      ctx.strokeStyle = P.bg; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
-      ctx.fillStyle = P.dim;
-      ctx.fillRect(x + 2, y + h - 4, 6, 4);
-      ctx.fillRect(x + w - 8, y + h - 4, 6, 4);
-      ctx.fillStyle = P.bg;
-      const ex = player.face > 0 ? x + w - 12 : x + 4;
-      ctx.fillRect(ex, y + 6, 4, 6);
-      ctx.fillRect(ex + 6, y + 6, 4, 6);
-      ctx.fillStyle = P.borderHi; ctx.fillRect(x + w / 2 - 1, y - 6, 2, 6);
-      ctx.fillStyle = P.white; ctx.fillRect(x + w / 2 - 2, y - 9, 4, 4);
+      const moving = Math.abs(player.vx) > 0.5;
+      // walk cycle on the ground; hold the stride pose in the air
+      const step = moving && player.onGround ? Math.floor(t / WALK_TICKS) % 2 : 0;
+      const sp = moving ? SPRITES.walk[step] : SPRITES.idle;
+      if (!sp.img?.complete || !sp.img.naturalWidth) return;
+      const dw = sp.w + sq, dh = sp.h - sq;
+      // body rises a little on the passing step
+      const bob = step === 1 ? 2 : 0;
+      const dx = Math.round(player.x + player.w / 2 - dw / 2);
+      const dy = Math.round(player.y + player.h - dh - bob);
+      ctx.imageSmoothingEnabled = false;
+      ctx.save();
+      // the walk sprite faces right; mirror it when heading left
+      if (moving && player.face < 0) { ctx.translate(dx + dw, dy); ctx.scale(-1, 1); ctx.drawImage(sp.img, 0, 0, dw, dh); }
+      else ctx.drawImage(sp.img, dx, dy, dw, dh);
+      ctx.restore();
     }
 
     function drawParticles() {
       for (const p of particles) {
         ctx.globalAlpha = Math.max(0, p.life / 46);
-        ctx.fillStyle = P.white;
+        ctx.fillStyle = P.yellow;
         starPath(p.x, p.y, 5, 6, 2.6); ctx.fill();
         ctx.globalAlpha = 1;
       }
@@ -388,7 +419,7 @@ export default function PixelGame() {
         fontFamily: MONO, fontSize: '11px', color: active ? P.sub : P.dim,
         letterSpacing: '0.1em', pointerEvents: 'none', whiteSpace: 'nowrap',
       }}>
-        <span style={{ color: P.white, fontFamily: DISPLAY, fontSize: '16px' }}>★ {coins}/{total}</span>
+        <span style={{ color: P.hi, fontFamily: DISPLAY, fontSize: '16px' }}>★ {coins}/{total}</span>
         {LEVELS[level].lava && <span>FALLS: {falls}</span>}
         <span>{active ? '← → MOVE · SPACE JUMP · REACH THE ★' : 'HOVER TO PLAY'}</span>
       </div>
@@ -410,9 +441,9 @@ export default function PixelGame() {
         <div style={{
           position: 'absolute', inset: 0, zIndex: 4,
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-          gap: '14px', background: 'rgba(11,11,11,0.72)', backdropFilter: 'blur(2px)',
+          gap: '14px', background: 'rgba(255,246,229,0.82)', backdropFilter: 'blur(2px)',
         }}>
-          <div style={{ fontFamily: DISPLAY, fontSize: '40px', color: P.white, textShadow: `3px 3px 0 ${P.panel2}` }}>
+          <div style={{ fontFamily: DISPLAY, fontSize: '40px', color: P.hi, textShadow: `3px 3px 0 ${P.orange}` }}>
             ★ LEVEL CLEAR ★
           </div>
           <div style={{ fontFamily: MONO, fontSize: '12px', color: P.sub, letterSpacing: '0.1em' }}>
@@ -423,18 +454,18 @@ export default function PixelGame() {
             <button
               onClick={(e) => { e.currentTarget.blur(); api.current?.reset(); }}
               style={{
-                fontFamily: DISPLAY, fontSize: '18px', color: P.white, background: P.panel,
-                border: `2px solid ${P.border}`, padding: '10px 22px', cursor: 'pointer',
-                boxShadow: `4px 4px 0 ${P.line}`,
+                fontFamily: DISPLAY, fontSize: '18px', color: P.hi, background: P.panel,
+                border: `3px solid ${P.border}`, padding: '10px 22px', cursor: 'pointer',
+                boxShadow: `4px 4px 0 ${P.border}`,
               }}
             >↺ PLAY AGAIN</button>
             {next && (
               <button
                 onClick={(e) => { e.currentTarget.blur(); setLevel(next); }}
                 style={{
-                  fontFamily: DISPLAY, fontSize: '18px', color: P.bg, background: P.white,
-                  border: `2px solid ${P.white}`, padding: '10px 22px', cursor: 'pointer',
-                  boxShadow: `4px 4px 0 ${P.line}`,
+                  fontFamily: DISPLAY, fontSize: '18px', color: P.hi, background: P.orange,
+                  border: `3px solid ${P.border}`, padding: '10px 22px', cursor: 'pointer',
+                  boxShadow: `4px 4px 0 ${P.border}`,
                 }}
               >▶ NEXT: {LEVELS[next].label}</button>
             )}
@@ -471,9 +502,9 @@ function LevelBtn({ children, on, onClick }) {
       onClick={onClick}
       style={{
         fontFamily: MONO, fontSize: '10px', fontWeight: 700, letterSpacing: '0.12em',
-        color: on ? P.bg : P.sub, background: on ? P.white : 'rgba(22,22,22,0.85)',
-        border: `2px solid ${on ? P.white : P.border}`, padding: '5px 9px', cursor: 'pointer',
-        boxShadow: `2px 2px 0 ${P.line}`,
+        color: P.hi, background: on ? P.orange : P.white,
+        border: `2px solid ${P.border}`, padding: '5px 9px', cursor: 'pointer',
+        boxShadow: `2px 2px 0 ${P.border}`,
       }}
     >{children}</button>
   );
@@ -486,8 +517,8 @@ function TouchBtn({ children, onDown, onUp }) {
       onMouseDown={onDown} onMouseUp={onUp} onMouseLeave={onUp}
       style={{
         width: 54, height: 54, fontFamily: DISPLAY, fontSize: '22px',
-        color: P.white, background: 'rgba(22,22,22,0.85)',
-        border: `2px solid ${P.border}`, boxShadow: `3px 3px 0 ${P.line}`,
+        color: P.hi, background: 'rgba(255,255,255,0.92)',
+        border: `2px solid ${P.border}`, boxShadow: `3px 3px 0 ${P.border}`,
         cursor: 'pointer',
       }}
     >{children}</button>
